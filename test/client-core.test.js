@@ -20,6 +20,7 @@ import {
   formatPostProcessFilename,
   importerControls,
   isActiveRequest,
+  layoutText,
   removeEmptyChapters,
   retryUntilValid,
   runProgress,
@@ -512,7 +513,7 @@ test("importerControls warns before leaving when fetched work would be lost", ()
 
 // Expected values below were produced by running fn/convert_chapter_numbers.py
 // and fn/remove_empty_chapters.py on the same inputs.
-const CONVERT_INPUT = "前言\r\n第三百五十章 起點\r\n內容A\r\n  第12抱一下吧\r\n內容B\r\n第１２３章 全形\r\n第十章\r\n正文第二十章 黏在一起\r\n\r\n\r\n\r\n尾";
+const CONVERT_INPUT = "前言\r\n第三百五十章 起點\r\n內容A\r\n  第351抱一下吧\r\n內容B\r\n第１２３章 全形\r\n第十章\r\n正文第十一章 黏在一起\r\n\r\n\r\n\r\n尾";
 
 test('convertChapterNumbers turns Chinese chapter numbers into digits like the python script', () => {
   for (const [chinese, value] of Object.entries({"三百五十":350,"十":10,"二十":20,"一千零一":1001,"两百":200,"兩千零五十":2050,"壹佰贰拾叁":123,"一万二千":12000,"萬":10000,"一万零一":10001,"九":9,"零":0,"三十五":35,"一百一十":110,"二千零二十六":2026,"十一":11,"一亿二千万":120000000})) {
@@ -521,11 +522,11 @@ test('convertChapterNumbers turns Chinese chapter numbers into digits like the p
 });
 
 test('convertChapterNumbers formats numeric headings like the python script', () => {
-  assert.equal(convertChapterNumbers(CONVERT_INPUT), "前言\n\n第350章 起點\n\n內容A\n\n第12章 抱一下吧\n\n內容B\n\n第123章 全形\n\n第10章\n\n正文第二十章 黏在一起\n\n尾\n");
+  assert.equal(convertChapterNumbers(CONVERT_INPUT), "前言\n\n第350章 起點\n\n內容A\n\n第351章 抱一下吧\n\n內容B\n\n第123章 全形\n\n第10章\n\n正文第十一章 黏在一起\n\n尾\n");
 });
 
 test('convertChapterNumbers can split headings glued to the previous text', () => {
-  assert.equal(convertChapterNumbers(CONVERT_INPUT, { inline: true }), "前言\n\n第350章 起點\n\n內容A\n\n第12章 抱一下吧\n\n內容B\n\n第123章 全形\n\n第10章\n\n正文\n\n第20章 黏在一起\n\n尾\n");
+  assert.equal(convertChapterNumbers(CONVERT_INPUT, { inline: true }), "前言\n\n第350章 起點\n\n內容A\n\n第351章 抱一下吧\n\n內容B\n\n第123章 全形\n\n第10章\n\n正文\n\n第11章 黏在一起\n\n尾\n");
 });
 
 test('removeEmptyChapters drops chapters without body text like the python script', () => {
@@ -742,4 +743,55 @@ test("formatExportText fixes a heading missing 章 and keeps an already clean ex
 
   const clean = "第1章 甲\n\n內容1\n\n第2章 乙\n\n內容2\n";
   assert.equal(formatExportText(clean), clean);
+});
+
+const RANKING = [
+  "第700章 大賽",
+  "他排名第53位，南天省總共才12個市，難不成還有第13個市？",
+  "　　第1名：陳墨（龍國）",
+  "　　第32組一共只有5名參賽選手",
+  "第88屆靈膳食神爭霸賽總決賽！",
+  "第5天他走了",
+].join("\n");
+
+test("formatNovelText leaves story lines that merely start with 第N unchanged", () => {
+  const result = formatNovelText(RANKING);
+
+  assert.equal(result.match(/第\d+章/g).length, 1);
+  for (const line of ["第53位", "第13個市", "第1名：陳墨", "第32組", "第88屆", "第5天"]) {
+    assert.ok(result.includes(line), line);
+  }
+});
+
+test("formatNovelText adds 章 only to a heading that continues the chapter sequence", () => {
+  const result = formatNovelText("第898章 甲\n內容\n第899抱一下吧\n內容\n第5抱一下吧");
+
+  assert.ok(result.includes("第899章抱一下吧"));
+  assert.ok(result.includes("第5抱一下吧"));
+});
+
+test("convertChapterNumbers does not turn story lines into headings", () => {
+  const result = convertChapterNumbers(RANKING);
+
+  assert.deepEqual(result.match(/^第\d+章/gm), ["第700章"]);
+  assert.ok(result.includes("第1名：陳墨"));
+  assert.ok(convertChapterNumbers("第898章 甲\n第899抱一下吧").includes("第899章 抱一下吧"));
+});
+
+test("convertChapterNumbers inline mode keeps a sentence that only mentions a chapter", () => {
+  const note = "第237章 甲\n內容\n今天更新提前，第二章還在寫，盡量在下午更新";
+
+  const result = convertChapterNumbers(note, { inline: true });
+
+  assert.ok(result.includes("今天更新提前，第二章還在寫，盡量在下午更新"));
+  assert.ok(formatExportText(note).includes("第二章還在寫"));
+  assert.ok(convertChapterNumbers("第237章 甲\n結尾第二百三十八章 乙", { inline: true }).includes("第238章 乙"));
+});
+
+test("layoutText gives every chapter the same paragraph layout", () => {
+  const messy = "前言\n第1章 甲\n\n\n  一段\n\n\t二段\r\n第2章 乙\n　　三段\n\n\n\n序章\n四段";
+  const clean = "　　前言\n\n第1章 甲\n\n　　一段\n　　二段\n\n第2章 乙\n\n　　三段\n\n序章\n\n　　四段\n";
+
+  assert.equal(layoutText(messy), clean);
+  assert.equal(layoutText(clean), clean);
 });

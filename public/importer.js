@@ -9,6 +9,7 @@ import {
   formatExportText,
   importerControls,
   isActiveRequest,
+  layoutText,
   retryUntilValid,
   runProgress,
   runWithConcurrency,
@@ -561,7 +562,7 @@ function stopFetch() {
 // Same text for download and copy; optionally run through the 3 format steps of the .txt tab.
 function exportText(chapters) {
   const text = buildExportText(chapters);
-  return dom.formatExport.checked ? formatExportText(text) : text;
+  return layoutText(dom.formatExport.checked ? formatExportText(text) : text);
 }
 
 async function copyExport() {

@@ -7,6 +7,7 @@ import {
   extractChapterRange,
   formatNovelText,
   formatPostProcessFilename,
+  layoutText,
   removeEmptyChapters,
 } from "./app-core.js";
 import { copyText } from "./clipboard.js";
@@ -142,6 +143,7 @@ function processFile() {
       notes.push(`ตอน ${Number(startValue)}-${Number(endValue)}`);
     }
 
+    text = layoutText(text);
     state.processedText = text;
     state.outputFilename = filename;
     dom.preview.textContent = text.length > 1200 ? `${text.slice(0, 1200)}\n…` : text;

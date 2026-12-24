@@ -43,10 +43,28 @@ export function decodeTextBuffer(buffer, preferredEncoding = "auto") {
 const CHAPTER_HEADING_LINE_PATTERN = /(^|\n)[ \t]*(第\d+章[^\n]*?)[ \t]*(?=\n|$)/g;
 const CHAPTER_HEADING_PATTERN = /^[ \t]*第(\d+)章[^\n]*$/gm;
 
+// A line "第N…" without 章 is a heading only if N continues the chapter sequence and is not
+// followed by a counter word: "第1名：…", "第32组…", "第88届…" are story text.
+const COUNTER_AFTER_NUMBER = /^[名组組届屆位层層次个個条條场場轮輪批件期]/;
+const continuesSequence = (number, previous) => number > previous && number <= previous + 5;
+
+function isHeadingMissingZhang(number, rest, previous) {
+  if (COUNTER_AFTER_NUMBER.test(rest)) return false;
+  return previous === null || continuesSequence(number, previous);
+}
+
+function addMissingZhang(text) {
+  let previous = null;
+  return text.replace(/^([^\S\n]*)第(\d+)(章)?([^\n]*)/gm, (line, indent, digits, zhang, rest) => {
+    const number = Number(digits);
+    if (!zhang && (!rest || !isHeadingMissingZhang(number, rest, previous))) return line;
+    previous = number;
+    return zhang ? line : `${indent}第${digits}章${rest}`;
+  });
+}
+
 export function formatNovelText(value) {
-  let text = String(value ?? "")
-    .replace(/\r\n?/g, "\n")
-    .replace(/第(\d+)(?!章)([^\d\n])/g, "第$1章$2")
+  let text = addMissingZhang(String(value ?? "").replace(/\r\n?/g, "\n"))
     .replace(CHAPTER_HEADING_LINE_PATTERN, "\n\n$2\n\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -109,7 +127,7 @@ const NUMBER_CHARS = [
 ].join("");
 // ponytail: only ASCII and full-width digits (python's \d accepts every Unicode digit).
 const ARABIC_DIGITS = "0-9０-９";
-const NUMERIC_HEADING = `^[^\\S\\r\\n]*第([${ARABIC_DIGITS}]+)章?([^\\n]*)`;
+const NUMERIC_HEADING = `^[^\\S\\r\\n]*第([${ARABIC_DIGITS}]+)(章)?([^\\n]*)`;
 
 function chineseNumber(text) {
   const number = text.replace(/[萬億溝澗載極]/g, (char) => TRADITIONAL_UNITS[char]);
@@ -141,21 +159,30 @@ function headingBlock(number, title) {
 
 export function convertChapterNumbers(value, { inline = false } = {}) {
   let text = String(value ?? "").replace(/\r\n?/g, "\n");
-  const numeric = (number, title) => headingBlock(number.normalize("NFKC"), title);
+  let previous = null;
+  const numeric = (match, digits, zhang, title) => {
+    const number = digits.normalize("NFKC");
+    if (!zhang && !isHeadingMissingZhang(Number(number), title, previous)) return match;
+    previous = Number(number);
+    return headingBlock(number, title);
+  };
 
   if (inline) {
     const pattern = new RegExp(`^([^\\n]*?)第([${NUMBER_CHARS}]+)章([^\\n]*)|${NUMERIC_HEADING}`, "gm");
-    text = text.replace(pattern, (_match, prefix, chinese, title, number, numericTitle) =>
-      chinese === undefined
-        ? numeric(number, numericTitle)
-        : prefix.trimEnd() + headingBlock(chineseNumber(chinese), title),
-    );
+    text = text.replace(pattern, (match, prefix, chinese, title, digits, zhang, numericTitle) => {
+      if (chinese === undefined) return numeric(match, digits, zhang, numericTitle);
+      const number = Number(chineseNumber(chinese));
+      // mid-line: a heading glued to the text only if it is the next chapter ("第二章還在寫" is a sentence)
+      if (prefix.trim() && (previous === null || !continuesSequence(number, previous))) return match;
+      previous = number;
+      return prefix.trimEnd() + headingBlock(number, title);
+    });
   } else {
     text = text
       .replace(new RegExp(`^([^\\S\\r\\n]*第)([${NUMBER_CHARS}]+)章`, "gm"), (_match, lead, chinese) =>
         `${lead}${chineseNumber(chinese)}章`,
       )
-      .replace(new RegExp(NUMERIC_HEADING, "gm"), (_match, number, title) => numeric(number, title));
+      .replace(new RegExp(NUMERIC_HEADING, "gm"), numeric);
   }
 
   return `${text.replace(/\n{3,}/g, "\n\n").trim()}\n`;
@@ -566,4 +593,28 @@ export function formatExportFilename(date) {
     pad(date.getMinutes()),
     ".txt",
   ].join("");
+}
+
+// Headings that stand on their own line; every other line is an indented paragraph.
+const LAYOUT_HEADING = /^(第\s*[0-9０-９零〇一二两兩三四五六七八九十百千万萬]+\s*章|(序章|楔子|引子|番外|后记|後記|尾声|尾聲|终章|終章)(?=$|[\s：:]))/;
+
+// Same look for every output file: heading, blank line, paragraphs indented by two
+// full-width spaces with no blank lines between them, blank line before the next heading.
+export function layoutText(value) {
+  const blocks = [];
+  let paragraphs = null;
+  for (const raw of String(value ?? "").split(/\r\n?|\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (LAYOUT_HEADING.test(line)) {
+      blocks.push({ heading: line, paragraphs: (paragraphs = []) });
+    } else {
+      if (!paragraphs) blocks.push({ heading: "", paragraphs: (paragraphs = []) });
+      paragraphs.push(`\u3000\u3000${line}`);
+    }
+  }
+  const text = blocks
+    .map(({ heading, paragraphs: lines }) => [heading, lines.join("\n")].filter(Boolean).join("\n\n"))
+    .join("\n\n");
+  return `${text}\n`;
 }
